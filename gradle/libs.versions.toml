@@ -10,7 +10,7 @@ navigationCompose = "2.8.2"
 kotlinxSerialization = "1.7.3"
 libsu = "6.0.0"
 commonsCompress = "1.26.2"
-junrar = "7.5.5"
+junrar = "8.1.2"
 commonsIo = "2.15.1"
 commonsLang3 = "3.14.0"
 commonsCodec = "1.16.1"
@@ -47,7 +47,10 @@ commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.
 commons-codec = { group = "commons-codec", name = "commons-codec", version.ref = "commonsCodec" }
 lzma-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 
-# RAR（仅 RAR4）解压；junrar 自身依赖 slf4j-api（随 Maven 传递引入，需保留，其内部用 LoggerFactory）
+# RAR 解压（junrar 8.x：纯 Java，RAR4/RAR5 原生支持，字节码 Java 8，Android 可用；
+# 加密 RAR 不支持——导入流程无密码输入 UI）。
+# 注意：8.x 移除了 UnsupportedRarV5Exception，替换为 UnsupportedRarVersionException；
+# junrar 自身依赖 slf4j-api（随 Maven 传递引入，需保留，其内部用 LoggerFactory）
 junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 
 # MOD 预览图 preview.png

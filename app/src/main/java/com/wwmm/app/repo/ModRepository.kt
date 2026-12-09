@@ -7,8 +7,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.github.junrar.Archive
+import com.github.junrar.RarFormat
 import com.github.junrar.exception.RarException
-import com.github.junrar.exception.UnsupportedRarV5Exception
+import com.github.junrar.exception.UnsupportedRarVersionException
 import com.wwmm.app.core.AppLog
 import com.wwmm.app.core.IniParser
 import com.wwmm.app.core.RootShell
@@ -308,7 +309,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
      * 导入 MOD（SAF 选中的 .zip / .7z / .rar）：
      * 1. 流式拷贝到应用 cache（SAF 只能给流）；
      * 2. 解压到临时目录（zip 用 commons-compress ZipFile，7z 用 SevenZFile，
-     *    rar 用 junrar Archive，仅支持 RAR4）；
+     *    rar 用 junrar Archive（8.x，RAR4/RAR5 均支持）；
      * 3. 扁平化套娃目录：解压结果若是“单目录包裹”就上提一层，直到根下能直接看到
      *    .ini 或出现多个同级条目（同 IMM 的处理）；
      * 4. mv 到 sourceDir/managedSRC/<category>/<modName>，重名追加时间戳；
@@ -472,11 +473,11 @@ class ModRepository(private val context: Context, private val store: ConfigStore
     }
 
     /**
-     * RAR 解压（junrar 7.5.5，仅支持 RAR4）。
+     * RAR 解压（junrar 8.1.2，纯 Java，RAR4 / RAR5 均原生支持）。
      * - 复用 ensureInsideDest 做 Zip-Slip 防护；
      * - Archive 实现了 Iterable<FileHeader>，直接 for 遍历文件头；
-     * - RAR5 / 加密包不受支持，转换成用户可读的提示后抛出，
-     *   由 importMod 的 catch 统一变成 "导入失败: <提示>"。
+     * - 加密包（导入流程没有密码输入 UI，含 RAR5 加密）不受支持，
+     *   转换成用户可读的提示后抛出，由 importMod 的 catch 统一变成 "导入失败: <提示>"。
      */
     private fun extractRar(archive: File, dest: File) {
         val rar: Archive = try {
@@ -485,11 +486,21 @@ class ModRepository(private val context: Context, private val store: ConfigStore
             throw mapRarError(e)
         }
         rar.use { a ->
+            // RAR5 是 junrar 8.x 新增的原生解压路径，留一条 i 日志便于确认支持范围与排查
+            val format = runCatching { a.format }.getOrNull()
+            if (format == RarFormat.RAR50) {
+                AppLog.i("Import", "检测到 RAR5 压缩包，使用 junrar 8.x 原生 RAR5 解压")
+            }
+            // 加密包提前拦截（RAR4/RAR5 均适用），避免解出损坏文件
+            val passwordProtected = runCatching { a.isPasswordProtected }.getOrDefault(false)
+            if (passwordProtected) {
+                throw IllegalStateException("加密 RAR 不支持：导入不支持输入密码，请解密后再导入")
+            }
             for (h in a) {
                 val name = h.fileName ?: continue
-                // 加密条目 junrar 无法解出，提前给出明确提示而不是解出损坏文件
+                // 加密条目兜底检查（单条目加密而整包未标密码的场景）
                 if (h.isEncrypted) {
-                    throw IllegalStateException("加密 RAR 不支持")
+                    throw IllegalStateException("加密 RAR 不支持：导入不支持输入密码，请解密后再导入")
                 }
                 val out = File(dest, name)
                 ensureInsideDest(out, dest, name)
@@ -503,22 +514,20 @@ class ModRepository(private val context: Context, private val store: ConfigStore
         }
     }
 
-    /** 把 junrar 的异常翻译成面向用户的提示（RAR5 / 加密 / 其他） */
+    /** 把 junrar 的异常翻译成面向用户的提示（版本不支持 / 加密 / 其他） */
     private fun mapRarError(e: RarException): IllegalStateException {
         val msg = e.message ?: ""
         return when {
-            // junrar 7.5.5 对 RAR5 会在构造时抛 UnsupportedRarV5Exception；
-            // 兜底再按异常消息里的 RAR5/unsupported 识别一次
-            e is UnsupportedRarV5Exception ||
-                msg.contains("RAR5", ignoreCase = true) ||
-                msg.contains("unsupported", ignoreCase = true) ->
-                IllegalStateException("该压缩包为 RAR5 格式，暂不支持，请改用 zip/7z/RAR4")
+            // junrar 8.x 对过新 / 无法识别的 RAR 版本抛 UnsupportedRarVersionException
+            // （RAR5 已原生支持，此分支只在真正不认识的版本上触发）
+            e is UnsupportedRarVersionException ->
+                IllegalStateException("该压缩包的 RAR 版本不受支持，请改用 zip/7z 或常见 RAR4/RAR5 包")
 
             msg.contains("encrypt", ignoreCase = true) ||
                 msg.contains("password", ignoreCase = true) ||
                 msg.contains("decrypt", ignoreCase = true) ||
                 msg.contains("cipher", ignoreCase = true) ->
-                IllegalStateException("加密 RAR 不支持")
+                IllegalStateException("加密 RAR 不支持：导入不支持输入密码，请解密后再导入")
 
             else -> IllegalStateException("RAR 解压失败: ${msg.ifBlank { e.javaClass.simpleName }}")
         }

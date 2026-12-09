@@ -10,7 +10,7 @@ Android 端的 3DMigoto MOD 管理器，机制设计借鉴 PC 端 Integrated Mod
   在 target 下创建 `managedTGT`（实际加载目录）与
   `DO NOT MODIFY (Managed by WWMM)` 标记目录；已有 MOD 自动迁移到「未分类」
 - **启用 / 禁用**：SYMLINK 模式（`ln -s` 指向 source，同 IMM）或 COPY 模式（`cp -a` 复制到 target），设置中可随时切换
-- **导入**：SAF 选择 `.zip` / `.7z`（commons-compress 解压）或 `.rar`（junrar，仅 RAR4），自动「扁平化套娃目录」，自动写入 `mod.json` 元数据
+- **导入**：SAF 选择 `.zip` / `.7z`（commons-compress 解压）或 `.rar`（junrar 8.x，支持 RAR4/RAR5；加密 RAR 不支持），自动「扁平化套娃目录」，自动写入 `mod.json` 元数据
 - **冲突检测**：递归解析 `.ini` 的 `hash=`（3DMigoto 纹理哈希），同时启用且跨分类共享 hash 的 MOD 归为冲突组，可一键「只保留一个」
 - **分类管理**：折叠分组、搜索、重命名、备注、卸载；MOD 封面支持自定义（cover.png 优先于作者自带 preview.png），点缩略图查看大图
 - **兼容迁移**：检测旧版 IMM 的标记目录名并自动改名；配置支持 JSON 导出 / 导入
@@ -23,7 +23,7 @@ Android 端的 3DMigoto MOD 管理器，机制设计借鉴 PC 端 Integrated Mod
 2. 或命令行：先 `gradle wrapper`（本仓库未提交 wrapper 二进制），再 `./gradlew :app:assembleDebug`；
 3. 产物：`app/build/outputs/apk/debug/app-debug.apk`。
 
-技术栈：AGP 8.5 / Kotlin 2.0 / Jetpack Compose (Material 3) / libsu 6.0.0 / kotlinx-serialization / commons-compress 1.26.2 / junrar 7.5.5 / Xposed API 82（compileOnly，LSPosed 运行时提供）/ Coil。minSdk 26，targetSdk 34。
+技术栈：AGP 8.5 / Kotlin 2.0 / Jetpack Compose (Material 3) / libsu 6.0.0 / kotlinx-serialization / commons-compress 1.26.2 / junrar 8.1.2 / Xposed API 82（compileOnly，LSPosed 运行时提供）/ Coil。minSdk 26，targetSdk 34。
 
 ## 使用前提
 

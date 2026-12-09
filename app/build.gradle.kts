@@ -72,7 +72,7 @@ dependencies {
     implementation(libs.commons.codec)
     implementation(libs.lzma.xz)
 
-    // RAR 解压（junrar，仅支持 RAR4；RAR5 会给出友好提示）
+    // RAR 解压（junrar 8.x，纯 Java，支持 RAR4/RAR5；加密 RAR 不支持——导入无密码输入）
     implementation(libs.junrar)
 
     // MOD 预览图 preview.png
