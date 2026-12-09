@@ -60,8 +60,8 @@ data class AppConfig(
 
         /** hook 心跳标记文件名（位于游戏 cacheDir，Manager 侧据此判断 hook 是否活跃） */
         const val HOOK_HEARTBEAT_FILE = "wwmm_hook_active"
-    }
 
-    /** targetDir 配置后可用的叠加层根目录完整路径 */
-    fun overlayDirPath(targetDir: String): String = "$targetDir/$OVERLAY_DIR_NAME"
+        /** targetDir 配置后可用的叠加层根目录完整路径 */
+        fun overlayDirPath(targetDir: String): String = "$targetDir/$OVERLAY_DIR_NAME"
+    }
 }

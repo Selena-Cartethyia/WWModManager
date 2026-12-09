@@ -78,6 +78,8 @@ dependencies {
     // MOD 预览图 preview.png
     implementation(libs.coil.compose)
 
-    // Xposed API（仅编译期，运行时由 LSPosed 提供，不打包进 APK）
-    compileOnly("de.robv.android.xposed:api:82")
+    // Xposed API（仅编译期，运行时由 LSPosed 提供，不打包进 APK）。
+    // 用 JitPack 上的完整 Bridge jar：api.xposed.info 的 de.robv.android.xposed:api:82
+    // 缺少 AndroidAppHelper（CI 编译验证），rovo19:XposedBridge:89 为完整 API。
+    compileOnly("com.github.rovo19:XposedBridge:89")
 }

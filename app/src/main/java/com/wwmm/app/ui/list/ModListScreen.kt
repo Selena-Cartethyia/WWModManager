@@ -82,7 +82,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import coil.compose.AsyncImage
 import com.wwmm.app.WwmmApp
 import com.wwmm.app.core.LsposedStatus
-import com.wwmm.app.core.ModuleStatus
+import com.wwmm.app.core.LsposedStatus.ModuleStatus
 import com.wwmm.app.data.ConflictGroup
 import com.wwmm.app.data.ModInfo
 import kotlinx.coroutines.Dispatchers
