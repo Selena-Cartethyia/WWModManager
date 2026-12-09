@@ -13,7 +13,7 @@ commonsCompress = "1.26.2"
 commonsIo = "2.15.1"
 commonsLang3 = "3.14.0"
 commonsCodec = "1.16.1"
-xz = "1.9.1"
+xz = "1.9"
 coil = "2.6.0"
 documentfile = "1.0.1"
 
@@ -43,7 +43,7 @@ libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref 
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 commons-io = { group = "commons-io", name = "commons-io", version.ref = "commonsIo" }
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.ref = "commonsLang3" }
-commons-codec = { group = "org.apache.commons", name = "commons-codec", version.ref = "commonsCodec" }
+commons-codec = { group = "commons-codec", name = "commons-codec", version.ref = "commonsCodec" }
 lzma-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
 
 # MOD 预览图 preview.png
