@@ -13,8 +13,8 @@ android {
         applicationId = "com.wwmm.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
     }
 
     buildTypes {
@@ -72,6 +72,12 @@ dependencies {
     implementation(libs.commons.codec)
     implementation(libs.lzma.xz)
 
+    // RAR 解压（junrar，仅支持 RAR4；RAR5 会给出友好提示）
+    implementation(libs.junrar)
+
     // MOD 预览图 preview.png
     implementation(libs.coil.compose)
+
+    // Xposed API（仅编译期，运行时由 LSPosed 提供，不打包进 APK）
+    compileOnly("de.robv.android.xposed:api:82")
 }

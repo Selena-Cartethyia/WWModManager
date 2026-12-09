@@ -33,6 +33,8 @@ class ModListViewModel(private val repo: ModRepository) : ViewModel() {
         val renameTarget: ModInfo? = null,
         val noteTarget: ModInfo? = null,
         val uninstallTarget: ModInfo? = null,
+        /** 封面对话框当前展示的 MOD（点缩略图打开） */
+        val coverTarget: ModInfo? = null,
     )
 
     private val _state = MutableStateFlow(UiState())
@@ -124,6 +126,31 @@ class ModListViewModel(private val repo: ModRepository) : ViewModel() {
     fun openRename(mod: ModInfo?) = _state.update { it.copy(renameTarget = mod) }
     fun openNote(mod: ModInfo?) = _state.update { it.copy(noteTarget = mod) }
     fun openUninstall(mod: ModInfo?) = _state.update { it.copy(uninstallTarget = mod) }
+    fun openCover(mod: ModInfo?) = _state.update { it.copy(coverTarget = mod) }
+
+    /** 自定义封面：把 SAF 选中的图片拷贝为 MOD 目录下的 cover.png */
+    fun confirmCover(mod: ModInfo, uri: Uri) {
+        viewModelScope.launch {
+            _state.update { it.copy(coverTarget = null, busy = true) }
+            val ok = withContext(Dispatchers.IO) { repo.setCustomCover(mod, uri) }
+            _state.update {
+                it.copy(busy = false, message = if (ok) "封面已更新: ${mod.name}" else "封面设置失败")
+            }
+            refresh()
+        }
+    }
+
+    /** 恢复默认封面：删除自定义 cover.png（作者自带的 preview.png 保留） */
+    fun removeCover(mod: ModInfo) {
+        viewModelScope.launch {
+            _state.update { it.copy(coverTarget = null, busy = true) }
+            val ok = withContext(Dispatchers.IO) { repo.removeCustomCover(mod) }
+            _state.update {
+                it.copy(busy = false, message = if (ok) "已恢复默认封面" else "恢复封面失败")
+            }
+            refresh()
+        }
+    }
 
     fun confirmRename(mod: ModInfo, newName: String) {
         viewModelScope.launch {

@@ -10,6 +10,7 @@ navigationCompose = "2.8.2"
 kotlinxSerialization = "1.7.3"
 libsu = "6.0.0"
 commonsCompress = "1.26.2"
+junrar = "7.5.5"
 commonsIo = "2.15.1"
 commonsLang3 = "3.14.0"
 commonsCodec = "1.16.1"
@@ -45,6 +46,9 @@ commons-io = { group = "commons-io", name = "commons-io", version.ref = "commons
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version.ref = "commonsLang3" }
 commons-codec = { group = "commons-codec", name = "commons-codec", version.ref = "commonsCodec" }
 lzma-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
+
+# RAR（仅 RAR4）解压；junrar 自身依赖 slf4j-api（随 Maven 传递引入，需保留，其内部用 LoggerFactory）
+junrar = { group = "com.github.junrar", name = "junrar", version.ref = "junrar" }
 
 # MOD 预览图 preview.png
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }

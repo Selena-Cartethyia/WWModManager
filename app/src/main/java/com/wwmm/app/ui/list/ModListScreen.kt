@@ -1,6 +1,7 @@
 package com.wwmm.app.ui.list
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -14,27 +15,35 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
@@ -44,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -71,9 +81,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import coil.compose.AsyncImage
 import com.wwmm.app.WwmmApp
+import com.wwmm.app.core.LsposedStatus
+import com.wwmm.app.core.ModuleStatus
 import com.wwmm.app.data.ConflictGroup
 import com.wwmm.app.data.ModInfo
-import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * 主页：按分类折叠分组展示 MOD，搜索、导入、冲突检测徽章、长按菜单。
@@ -98,9 +112,30 @@ fun ModListScreen(onOpenSettings: () -> Unit, onNeedSetup: () -> Unit) {
         }
     }
 
-    // SAF 选导入文件：不限 MIME，导入时按扩展名判断 zip / 7z
+    // SAF 选导入文件：不限 MIME，导入时按扩展名判断 zip / 7z / rar
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.onFilePicked(uri)
+    }
+
+    // 模块工作状态：30 秒自动刷新；手动刷新用 statusTick 触发同一查询
+    val appContext = LocalContext.current
+    var moduleStatus by remember { mutableStateOf<ModuleStatus?>(null) }
+    var statusTick by remember { mutableStateOf(0) }
+    LaunchedEffect(statusTick) {
+        moduleStatus = withContext(Dispatchers.IO) { LsposedStatus.query(appContext) }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            statusTick++
+        }
+    }
+
+    // 封面选择（PickVisualMedia）：选完直接拷贝为 MOD 目录下的 cover.png
+    val pickCoverLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) vm.state.value.coverTarget?.let { vm.confirmCover(it, uri) }
     }
 
     // 分类折叠状态（默认展开）
@@ -138,6 +173,12 @@ fun ModListScreen(onOpenSettings: () -> Unit, onNeedSetup: () -> Unit) {
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
+            // Hero 状态卡：LSPosed 安装 / 模块启用 / 作用域 / Hook 心跳
+            ModuleStatusCard(
+                status = moduleStatus,
+                onRefresh = { statusTick++ },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
             OutlinedTextField(
                 value = s.query,
                 onValueChange = vm::setQuery,
@@ -155,26 +196,45 @@ fun ModListScreen(onOpenSettings: () -> Unit, onNeedSetup: () -> Unit) {
             }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, bottom = 96.dp, top = 4.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 grouped.forEach { (cat, mods) ->
-                    item(key = "header_$cat") {
+                    // Nova 风格：每个分类一张 20dp 大圆角卡片（折叠头部 + MOD 行）。
+                    // 为了让"卡片内折叠展开"成组，组内 MOD 不走 LazyColumn 惰性布局；
+                    // MOD 数量级（几十~几百）下差异可忽略。
+                    item(key = "group_$cat") {
                         val expanded = expandedCats[cat] ?: true
-                        CategoryHeader(cat, mods.size, expanded) { expandedCats[cat] = !expanded }
-                    }
-                    if (expandedCats[cat] ?: true) {
-                        items(mods, key = { it.path }) { mod ->
-                            val conflicted = s.conflicts.any { g ->
-                                g.mods.any { it.path == mod.path }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                    .copy(alpha = 0.3f),
+                            ),
+                        ) {
+                            Column {
+                                CategoryHeader(cat, mods.size, expanded) {
+                                    expandedCats[cat] = !expanded
+                                }
+                                if (expanded) {
+                                    mods.forEach { mod ->
+                                        val conflicted = s.conflicts.any { g ->
+                                            g.mods.any { it.path == mod.path }
+                                        }
+                                        ModRow(mod, conflicted, vm)
+                                    }
+                                }
                             }
-                            ModRow(mod, conflicted, vm)
                         }
                     }
                 }
                 if (grouped.isEmpty() && !s.loading) {
                     item {
                         Text(
-                            "还没有 MOD。点右下角导入 .zip/.7z，或到设置里检查目录配置。",
+                            "还没有 MOD。点右下角导入 .zip/.7z/.rar，或到设置里检查目录配置。",
                             Modifier.padding(16.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -255,6 +315,19 @@ fun ModListScreen(onOpenSettings: () -> Unit, onNeedSetup: () -> Unit) {
             onDismiss = { vm.setShowConflicts(false) },
         )
     }
+    // ===== 封面对话框 =====
+    s.coverTarget?.let { mod ->
+        CoverDialog(
+            mod = mod,
+            onPickCover = {
+                pickCoverLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onResetCover = { vm.removeCover(mod) },
+            onDismiss = { vm.openCover(null) },
+        )
+    }
 }
 
 @Composable
@@ -299,12 +372,14 @@ private fun ModRow(mod: ModInfo, conflicted: Boolean, vm: ModListViewModel) {
             modifier = Modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                // 点缩略图打开封面对话框（查看大图 / 自定义封面 / 恢复默认）
+                .clickable { vm.openCover(mod) },
             contentAlignment = Alignment.Center,
         ) {
-            if (mod.hasPreview) {
+            if (mod.coverPath != null) {
                 AsyncImage(
-                    model = File(mod.path, "preview.png"),
+                    model = mod.coverPath,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -439,5 +514,155 @@ private fun ConflictDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/**
+ * Hero 状态卡（Nova 风格：28dp 圆角、tonal 底色、图标居右）：
+ * 展示 LSPosed 安装 / 模块启用 / 作用域 / Hook 心跳，右上刷新按钮。
+ * status 为 null（首次加载）或字段为 null（无法确定）时显示"…"。
+ */
+@Composable
+private fun ModuleStatusCard(
+    status: ModuleStatus?,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Bolt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("模块工作状态", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "LSPosed 叠加层加载器运行状况",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新状态")
+                }
+            }
+
+            StatusLine("LSPosed", status?.lsposedInstalled?.let { if (it) "已安装" else "未安装" })
+            StatusLine(
+                "模块启用",
+                status?.moduleEnabled?.let { if (it) "已启用" else "未启用" },
+            )
+            StatusLine(
+                "作用域",
+                status?.scopedToGame?.let { if (it) "已含鸣潮" else "未含鸣潮" },
+            )
+            StatusLine(
+                "Hook 心跳",
+                status?.let {
+                    if (it.hookAlive) "活跃" else if (it.lastActiveMs > 0L) "超时" else "无心跳"
+                },
+            )
+        }
+    }
+}
+
+/** 状态卡里的一行：左侧标签，右侧状态值（null 显示"…"表示未知） */
+@Composable
+private fun StatusLine(label: String, value: String?) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            value ?: "…",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            color = if (value == null) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        )
+    }
+}
+
+/**
+ * 封面对话框：大图（cover.png 优先于 preview.png，都没有显示占位图标），
+ * 底部"自定义封面"（PickVisualMedia 选图后拷贝为 cover.png）与
+ * "恢复默认"（删除 cover.png，保留 preview.png）。
+ */
+@Composable
+private fun CoverDialog(
+    mod: ModInfo,
+    onPickCover: () -> Unit,
+    onResetCover: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("封面 - ${mod.name}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (mod.coverPath != null) {
+                        AsyncImage(
+                            model = mod.coverPath,
+                            contentDescription = "MOD 封面大图",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Text(
+                    if (mod.coverPath == "${mod.path}/cover.png") "当前使用自定义封面（cover.png）"
+                    else if (mod.hasPreview) "当前使用作者自带预览（preview.png）"
+                    else "尚未设置封面",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onPickCover) { Text("自定义封面") }
+        },
+        dismissButton = {
+            Row {
+                if (mod.coverPath == "${mod.path}/cover.png") {
+                    OutlinedButton(onClick = onResetCover) {
+                        Icon(Icons.Filled.Delete, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("恢复默认")
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("关闭") }
+            }
+        },
     )
 }

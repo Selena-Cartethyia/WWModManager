@@ -55,6 +55,12 @@ object RootShell {
 
     fun run(cmd: String): CommandResult {
         val r = Shell.cmd(cmd).exec()
+        // 只在命令产生 stderr 输出（即 errorText 来自真实错误）时记日志，
+        // 成功且无输出的命令不记，避免刷屏
+        val errText = r.err.joinToString("\n")
+        if (errText.isNotBlank()) {
+            AppLog.e("RootShell", "命令失败 (exit=${r.code}): $cmd\n$errText")
+        }
         return CommandResult(r.code, r.out, r.err)
     }
 

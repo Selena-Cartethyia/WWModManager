@@ -29,3 +29,21 @@ fun WWMMTheme(
     }
     MaterialTheme(colorScheme = colorScheme, content = content)
 }
+
+/**
+ * 按配置的主题模式创建主题：
+ * "light" 强制浅色，"dark" 强制深色，其余（含默认 "system"）跟随系统。
+ * MainActivity 订阅 ConfigStore.configFlow，切模式时重组立即生效。
+ */
+@Composable
+fun WWMMTheme(
+    themeMode: String,
+    content: @Composable () -> Unit,
+) {
+    val darkTheme = when (themeMode) {
+        "light" -> false
+        "dark" -> true
+        else -> isSystemInDarkTheme()
+    }
+    WWMMTheme(darkTheme = darkTheme, content = content)
+}

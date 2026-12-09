@@ -1,9 +1,15 @@
 package com.wwmm.app.repo
 
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.github.junrar.Archive
+import com.github.junrar.exception.RarException
+import com.github.junrar.exception.UnsupportedRarV5Exception
+import com.wwmm.app.core.AppLog
 import com.wwmm.app.core.IniParser
 import com.wwmm.app.core.RootShell
 import com.wwmm.app.data.AppConfig
@@ -30,7 +36,10 @@ class ModRepository(private val context: Context, private val store: ConfigStore
     /** 给 ViewModel 读写 SAF 文件用的应用上下文 */
     val appContext: Context get() = context.applicationContext
 
-    fun saveConfig(next: AppConfig) = store.save(next)
+    fun saveConfig(next: AppConfig) {
+        store.save(next)
+        syncHookPrefs()
+    }
 
     fun exportConfigJson(): String = store.toJson()
 
@@ -91,6 +100,8 @@ class ModRepository(private val context: Context, private val store: ConfigStore
             }
             moved++
         }
+        AppLog.i("Setup", "首次接管完成，迁移了 $moved 个已有目录")
+        syncHookPrefs()
         return "接管完成，迁移了 $moved 个已有目录"
     }
 
@@ -142,6 +153,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                     tags = meta.tags,
                     hashes = collectHashes(modPath),
                     hasPreview = RootShell.exists("$modPath/preview.png"),
+                    coverPath = resolveCoverPath(modPath),
                 )
             }
         }
@@ -157,6 +169,123 @@ class ModRepository(private val context: Context, private val store: ConfigStore
 
     fun writeModMeta(modPath: String, meta: ModMeta) {
         RootShell.writeFileText("$modPath/mod.json", ModJson.encode(meta))
+    }
+
+    /**
+     * 解析 MOD 封面路径，优先级：自定义 cover.png > 自带 preview.png > null。
+     */
+    fun resolveCoverPath(modPath: String): String? = when {
+        RootShell.exists("$modPath/cover.png") -> "$modPath/cover.png"
+        RootShell.exists("$modPath/preview.png") -> "$modPath/preview.png"
+        else -> null
+    }
+
+    /**
+     * 设置自定义封面：把 SAF 选中的图片拷贝为 MOD 目录下的 cover.png（覆盖旧自定义封面）。
+     * 流程：contentResolver 读流 → 应用 cache 临时文件 → root cp 到 MOD 目录。
+     */
+    fun setCustomCover(mod: ModInfo, uri: Uri): Boolean {
+        return try {
+            val tmp = File(context.cacheDir, "cover_${System.currentTimeMillis()}.png")
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+                true
+            } ?: false
+            if (!copied) {
+                tmp.delete()
+                AppLog.e("Cover", "设置封面失败: 无法读取所选图片")
+                return false
+            }
+            val r = RootShell.run(
+                "cp -f ${RootShell.quote(tmp.absolutePath)} ${RootShell.quote("${mod.path}/cover.png")}"
+            )
+            tmp.delete()
+            if (r.isSuccess) {
+                AppLog.i("Cover", "已设置自定义封面: ${mod.path}/cover.png")
+            } else {
+                AppLog.e("Cover", "设置封面失败: cp exit=${r.code} ${r.errorText}")
+            }
+            r.isSuccess
+        } catch (t: Throwable) {
+            AppLog.e("Cover", "设置封面异常: ${t.message}")
+            false
+        }
+    }
+
+    /** 恢复默认封面：删除自定义 cover.png（作者自带的 preview.png 保留不动） */
+    fun removeCustomCover(mod: ModInfo): Boolean {
+        val r = RootShell.run("rm -f ${RootShell.quote("${mod.path}/cover.png")}")
+        if (r.isSuccess) {
+            AppLog.i("Cover", "已恢复默认封面: ${mod.name}")
+        } else {
+            AppLog.e("Cover", "恢复默认封面失败: rm exit=${r.code} ${r.errorText}")
+        }
+        return r.isSuccess
+    }
+
+    /**
+     * 读取桌面图标当前可见性：查 LauncherAlias 组件的启用状态。
+     * 组件状态查询走本应用自己的 PackageManager，不需要 root。
+     */
+    fun isLauncherIconVisible(): Boolean =
+        appContext.packageManager.getComponentEnabledSetting(
+            ComponentName("com.wwmm.app", "com.wwmm.app.LauncherAlias")
+        ) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+
+    // ------------------------------------------------------------------
+    // 桌面图标显隐（pm enable/disable LauncherAlias）
+    // ------------------------------------------------------------------
+
+    /**
+     * 显示 / 隐藏桌面图标：对 activity-alias 执行 pm enable|disable。
+     * pm 修改组件状态需要特权身份，本应用自带 root，因此直接经 RootShell 执行。
+     * 失败（无 root 等）由调用方回弹开关并提示。
+     */
+    fun setLauncherIconVisible(visible: Boolean): Boolean {
+        val cmd = "pm ${if (visible) "enable" else "disable"} com.wwmm.app/com.wwmm.app.LauncherAlias"
+        val r = RootShell.run(cmd)
+        AppLog.i(
+            "Launcher",
+            "$cmd -> exit=${r.code}${if (r.errorText.isNotBlank()) " ${r.errorText}" else ""}",
+        )
+        return r.isSuccess
+    }
+
+    // ------------------------------------------------------------------
+    // LSPosed hook 配置同步
+    // ------------------------------------------------------------------
+
+    /**
+     * 把叠加层配置写入 SharedPreferences "wwmm_overlay"，供 hook/MainHook
+     * 经 XSharedPreferences（LSPosed 会自动代理本模块的 prefs 文件）读取。
+     * 仅两个 key：overlay_dir（= targetDir 下 "DO NOT MODIFY (Managed by WWMM)" 目录）
+     * 与 enabled（hook 总开关，随模块配置存在即视为启用）。
+     *
+     * 优先尝试 MODE_WORLD_READABLE；Android 7.0 起该模式抛 SecurityException，
+     * 降级为普通私有模式 —— LSPosed 服务会代理读取，两种模式都能被 hook 读到。
+     */
+    fun syncHookPrefs() {
+        val cfg = store.config
+        if (cfg.targetDir.isBlank()) return
+        try {
+            val prefs = try {
+                @Suppress("DEPRECATION")
+                context.getSharedPreferences(AppConfig.HOOK_PREFS_NAME, Context.MODE_WORLD_READABLE)
+            } catch (_: Throwable) {
+                // Android 7+ MODE_WORLD_READABLE 不可用；LSPosed 会代理读取私有 prefs
+                context.getSharedPreferences(AppConfig.HOOK_PREFS_NAME, Context.MODE_PRIVATE)
+            }
+            prefs.edit()
+                .putString(AppConfig.HOOK_KEY_OVERLAY_DIR, AppConfig.overlayDirPath(cfg.targetDir))
+                .putBoolean(AppConfig.HOOK_KEY_ENABLED, true)
+                .apply()
+            AppLog.i(
+                "Hook",
+                "hook 配置已同步: overlay_dir=${AppConfig.overlayDirPath(cfg.targetDir)} enabled=true",
+            )
+        } catch (t: Throwable) {
+            AppLog.e("Hook", "hook 配置同步失败: ${t.message}")
+        }
     }
 
     /**
@@ -176,9 +305,10 @@ class ModRepository(private val context: Context, private val store: ConfigStore
     // ------------------------------------------------------------------
 
     /**
-     * 导入 MOD（SAF 选中的 .zip / .7z）：
+     * 导入 MOD（SAF 选中的 .zip / .7z / .rar）：
      * 1. 流式拷贝到应用 cache（SAF 只能给流）；
-     * 2. commons-compress 解压到临时目录（zip 用 ZipFile，7z 用 SevenZFile）；
+     * 2. 解压到临时目录（zip 用 commons-compress ZipFile，7z 用 SevenZFile，
+     *    rar 用 junrar Archive，仅支持 RAR4）；
      * 3. 扁平化套娃目录：解压结果若是“单目录包裹”就上提一层，直到根下能直接看到
      *    .ini 或出现多个同级条目（同 IMM 的处理）；
      * 4. mv 到 sourceDir/managedSRC/<category>/<modName>，重名追加时间戳；
@@ -191,6 +321,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
             val displayName = queryDisplayName(resolver, uri) ?: "mod"
             val lower = displayName.lowercase()
             val baseName = sanitizeFileName(displayName.substringBeforeLast('.').ifBlank { "mod" })
+            AppLog.i("Import", "开始导入: $displayName (category=$category)")
 
             val cacheDir = File(context.cacheDir, "import_${System.currentTimeMillis()}")
             cacheDir.mkdirs()
@@ -198,14 +329,21 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                 val archive = File(cacheDir, "archive${archiveExt(lower)}")
                 resolver.openInputStream(uri)?.use { input ->
                     archive.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
-                } ?: return ImportResult(false, "无法读取所选文件（SAF 输入流为空）")
+                } ?: run {
+                    AppLog.e("Import", "导入失败: 无法读取所选文件（SAF 输入流为空）")
+                    return ImportResult(false, "无法读取所选文件（SAF 输入流为空）")
+                }
 
                 val extractDir = File(cacheDir, "extract")
                 extractDir.mkdirs()
                 when {
                     lower.endsWith(".zip") -> extractZip(archive, extractDir)
                     lower.endsWith(".7z") -> extract7z(archive, extractDir)
-                    else -> return ImportResult(false, "仅支持 .zip / .7z 归档")
+                    lower.endsWith(".rar") -> extractRar(archive, extractDir)
+                    else -> {
+                        AppLog.e("Import", "导入失败: 不支持的归档格式 $displayName")
+                        return ImportResult(false, "仅支持 .zip / .7z / .rar 归档")
+                    }
                 }
 
                 // 扁平化：根下没有直接可见的 .ini 且只有一个子目录时，进入子目录再来一轮
@@ -233,6 +371,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                 }
                 val mv = RootShell.moveRecursive(root.absolutePath, finalPath)
                 if (!mv.isSuccess) {
+                    AppLog.e("Import", "导入失败: 移动 MOD 失败: ${mv.errorText}")
                     return ImportResult(false, "移动 MOD 失败: ${mv.errorText}")
                 }
 
@@ -248,6 +387,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                 } else {
                     "导入成功: $modName（警告：目录里没找到 .ini，请确认压缩包内容）"
                 }
+                AppLog.i("Import", message)
                 ImportResult(
                     success = true,
                     message = message,
@@ -263,18 +403,23 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                         tags = emptyList(),
                         hashes = hashes,
                         hasPreview = RootShell.exists("$finalPath/preview.png"),
+                        coverPath = resolveCoverPath(finalPath),
                     ),
                 )
             } finally {
                 cacheDir.deleteRecursively()
             }
         } catch (e: Exception) {
+            AppLog.e("Import", "导入失败: ${e.message}")
             ImportResult(false, "导入失败: ${e.message}")
         }
     }
 
-    private fun archiveExt(lowerName: String): String =
-        if (lowerName.endsWith(".zip")) ".zip" else ".7z"
+    private fun archiveExt(lowerName: String): String = when {
+        lowerName.endsWith(".zip") -> ".zip"
+        lowerName.endsWith(".rar") -> ".rar"
+        else -> ".7z"
+    }
 
     private fun sanitizeFileName(name: String): String =
         name.replace(Regex("""[/\\:*?"<>|]"""), "_").trim()
@@ -326,6 +471,59 @@ class ModRepository(private val context: Context, private val store: ConfigStore
         }
     }
 
+    /**
+     * RAR 解压（junrar 7.5.5，仅支持 RAR4）。
+     * - 复用 ensureInsideDest 做 Zip-Slip 防护；
+     * - Archive 实现了 Iterable<FileHeader>，直接 for 遍历文件头；
+     * - RAR5 / 加密包不受支持，转换成用户可读的提示后抛出，
+     *   由 importMod 的 catch 统一变成 "导入失败: <提示>"。
+     */
+    private fun extractRar(archive: File, dest: File) {
+        val rar: Archive = try {
+            Archive(archive)
+        } catch (e: RarException) {
+            throw mapRarError(e)
+        }
+        rar.use { a ->
+            for (h in a) {
+                val name = h.fileName ?: continue
+                // 加密条目 junrar 无法解出，提前给出明确提示而不是解出损坏文件
+                if (h.isEncrypted) {
+                    throw IllegalStateException("加密 RAR 不支持")
+                }
+                val out = File(dest, name)
+                ensureInsideDest(out, dest, name)
+                if (h.isDirectory) {
+                    out.mkdirs()
+                } else {
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { output -> a.extractFile(h, output) }
+                }
+            }
+        }
+    }
+
+    /** 把 junrar 的异常翻译成面向用户的提示（RAR5 / 加密 / 其他） */
+    private fun mapRarError(e: RarException): IllegalStateException {
+        val msg = e.message ?: ""
+        return when {
+            // junrar 7.5.5 对 RAR5 会在构造时抛 UnsupportedRarV5Exception；
+            // 兜底再按异常消息里的 RAR5/unsupported 识别一次
+            e is UnsupportedRarV5Exception ||
+                msg.contains("RAR5", ignoreCase = true) ||
+                msg.contains("unsupported", ignoreCase = true) ->
+                IllegalStateException("该压缩包为 RAR5 格式，暂不支持，请改用 zip/7z/RAR4")
+
+            msg.contains("encrypt", ignoreCase = true) ||
+                msg.contains("password", ignoreCase = true) ||
+                msg.contains("decrypt", ignoreCase = true) ||
+                msg.contains("cipher", ignoreCase = true) ->
+                IllegalStateException("加密 RAR 不支持")
+
+            else -> IllegalStateException("RAR 解压失败: ${msg.ifBlank { e.javaClass.simpleName }}")
+        }
+    }
+
     /** 防 Zip-Slip / 路径穿越：解压目标必须留在 dest 内 */
     private fun ensureInsideDest(out: File, dest: File, entryName: String) {
         val ok = out.canonicalPath == dest.canonicalPath ||
@@ -357,6 +555,10 @@ class ModRepository(private val context: Context, private val store: ConfigStore
     fun toggleMod(mod: ModInfo): ModInfo {
         val cfg = store.config
         val tgt = "${cfg.targetDir}/${AppConfig.MANAGED_TGT}/${mod.category}/${mod.name}"
+        AppLog.i(
+            "Mod",
+            "toggle: ${mod.path} mode=${cfg.linkMode} -> ${if (mod.enabled) "禁用" else "启用"}",
+        )
         if (mod.enabled) {
             // 禁用：SYMLINK 时删链接，COPY 时删副本；source 侧数据不受影响
             RootShell.deleteRecursive(tgt)
@@ -379,6 +581,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                 writeModMeta(mod.path, meta.copy(installedAt = System.currentTimeMillis()))
             }
         }
+        syncHookPrefs()
         return mod.copy(enabled = RootShell.exists(tgt))
     }
 
@@ -388,6 +591,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
      */
     fun uninstallMod(mod: ModInfo) {
         val cfg = store.config
+        AppLog.i("Mod", "uninstall: ${mod.path}")
         if (mod.enabled) {
             RootShell.deleteRecursive(
                 "${cfg.targetDir}/${AppConfig.MANAGED_TGT}/${mod.category}/${mod.name}"
@@ -399,6 +603,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
         if (RootShell.listDir(catDir).isEmpty()) {
             RootShell.deleteRecursive(catDir)
         }
+        syncHookPrefs()
     }
 
     /**
@@ -410,6 +615,7 @@ class ModRepository(private val context: Context, private val store: ConfigStore
         if (newName.isEmpty() || newName.contains('/') || newName == mod.name) return null
         val newPath = "${mod.path.substringBeforeLast('/')}/$newName"
         if (RootShell.exists(newPath)) return null
+        AppLog.i("Mod", "rename: ${mod.path} -> $newName")
         val wasEnabled = mod.enabled
         if (wasEnabled) toggleMod(mod) // 当前 enabled=true → 执行禁用
         val r = RootShell.moveRecursive(mod.path, newPath)
@@ -453,9 +659,11 @@ class ModRepository(private val context: Context, private val store: ConfigStore
                 enabledByHash.getOrPut(h) { LinkedHashMap() }.putIfAbsent(m.path, m)
             }
         }
-        return enabledByHash
+        val conflicts = enabledByHash
             .filter { it.value.size >= 2 }
             .map { ConflictGroup(it.key, it.value.values.toList()) }
             .sortedByDescending { it.mods.size }
+        AppLog.i("Conflict", "冲突检测完成: ${conflicts.size} 组")
+        return conflicts
     }
 }

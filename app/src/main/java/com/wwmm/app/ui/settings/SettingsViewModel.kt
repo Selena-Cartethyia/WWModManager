@@ -21,6 +21,10 @@ class SettingsViewModel(private val repo: ModRepository) : ViewModel() {
         val targetDir: String = "",
         val linkMode: LinkMode = LinkMode.SYMLINK,
         val gameName: String = "",
+        /** 主题模式："system" / "light" / "dark" */
+        val themeMode: String = "system",
+        /** 桌面图标（LauncherAlias）当前是否可见 */
+        val launcherVisible: Boolean = true,
         val busy: Boolean = false,
         val message: String? = null,
     )
@@ -30,13 +34,59 @@ class SettingsViewModel(private val repo: ModRepository) : ViewModel() {
 
     init {
         val c = repo.config
-        _state.value = UiState(c.sourceDir, c.targetDir, c.linkMode, c.gameName)
+        _state.value = UiState(
+            sourceDir = c.sourceDir,
+            targetDir = c.targetDir,
+            linkMode = c.linkMode,
+            gameName = c.gameName,
+            themeMode = c.themeMode,
+            launcherVisible = repo.isLauncherIconVisible(),
+        )
     }
 
     fun setSource(v: String) = _state.update { it.copy(sourceDir = v, message = null) }
     fun setTarget(v: String) = _state.update { it.copy(targetDir = v, message = null) }
     fun setMode(m: LinkMode) = _state.update { it.copy(linkMode = m) }
     fun setGameName(v: String) = _state.update { it.copy(gameName = v) }
+
+    /**
+     * 切换主题模式：立即持久化（在既有配置上只改 themeMode，不影响其他字段）。
+     * MainActivity 订阅 configFlow，保存后主题马上生效，无需点“保存”。
+     */
+    fun setThemeMode(mode: String) {
+        _state.update { it.copy(themeMode = mode) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    repo.saveConfig(repo.config.copy(themeMode = mode))
+                }
+            } catch (_: Exception) {
+                // 持久化失败时 UI 状态已切，下次进入设置页会回读真实配置
+            }
+        }
+    }
+
+    /**
+     * 显示 / 隐藏桌面图标：root pm enable|disable LauncherAlias。
+     * 成功后回读组件状态保证 UI 与真实状态一致；失败时提示需要 Root
+     * 并回读真实状态让开关自然回弹。
+     */
+    fun setLauncherIcon(visible: Boolean) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { repo.setLauncherIconVisible(visible) }
+            val actual = withContext(Dispatchers.IO) { repo.isLauncherIconVisible() }
+            _state.update {
+                it.copy(
+                    launcherVisible = actual,
+                    message = if (ok) {
+                        if (actual) "桌面图标已显示" else "桌面图标已隐藏（拨号盘输入 *#*#9966#*#* 唤回）"
+                    } else {
+                        "修改失败：需要 Root 授权才能显示/隐藏桌面图标"
+                    },
+                )
+            }
+        }
+    }
 
     /** 保存路径与模式。切换 symlink/copy 后需对已启用 MOD 重新开关一次才生效 */
     fun save() {
@@ -51,6 +101,7 @@ class SettingsViewModel(private val repo: ModRepository) : ViewModel() {
                             targetDir = s.targetDir.trim(),
                             linkMode = s.linkMode,
                             gameName = s.gameName.ifBlank { "鸣潮 (Winlator)" },
+                            themeMode = s.themeMode,
                         )
                     )
                 }
@@ -111,6 +162,7 @@ class SettingsViewModel(private val repo: ModRepository) : ViewModel() {
                             targetDir = cfg.targetDir,
                             linkMode = cfg.linkMode,
                             gameName = cfg.gameName,
+                            themeMode = cfg.themeMode,
                         )
                     }
                 }
