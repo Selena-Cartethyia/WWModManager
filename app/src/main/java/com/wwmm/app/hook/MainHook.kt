@@ -1,7 +1,6 @@
 package com.wwmm.app.hook
 
 import java.io.File
-import de.robv.android.xposed.AndroidAppHelper
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XC_MethodHook.MethodHookParam
@@ -166,15 +165,22 @@ class MainHook : IXposedHookLoadPackage {
     /**
      * 心跳：往游戏 cacheDir 写 wwmm_hook_active，内容为当前时间戳毫秒。
      * Manager 侧（LsposedStatus.checkHookHeartbeat）5 分钟内读到该文件即认为 Hook 活跃。
-     * AndroidAppHelper.currentApplication() 在进程早期可能为 null，静默跳过即可。
+     * currentApplication() 在进程早期可能为 null，静默跳过即可。
      */
     private fun beat() {
         try {
-            val app = AndroidAppHelper.currentApplication() ?: return
+            val app = currentApplication() ?: return
             File(app.cacheDir, "wwmm_hook_active")
                 .writeText(System.currentTimeMillis().toString())
         } catch (_: Throwable) {
             // 心跳失败不影响 hook 本身
         }
     }
+
+    /** 等价于 Xposed API 的 currentApplication()：api:82 不含该工具类，用 ActivityThread 反射替代 */
+    private fun currentApplication(): android.content.Context? = try {
+        Class.forName("android.app.ActivityThread")
+            .getDeclaredMethod("currentApplication")
+            .invoke(null) as? android.content.Context
+    } catch (t: Throwable) { null }
 }

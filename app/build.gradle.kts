@@ -79,7 +79,8 @@ dependencies {
     implementation(libs.coil.compose)
 
     // Xposed API（仅编译期，运行时由 LSPosed 提供，不打包进 APK）。
-    // 用 JitPack 上的完整 Bridge jar：api.xposed.info 的 de.robv.android.xposed:api:82
-    // 缺少 AndroidAppHelper（CI 编译验证），rovo19:XposedBridge:89 为完整 API。
-    compileOnly("com.github.rovo19:XposedBridge:89")
+    // 注意：api:82 的 jar 不含 de.robv.android.xposed.AndroidAppHelper（CI 编译已验证，
+    // 其余 XposedBridge/XposedHelpers/XC_MethodHook 等均在），因此 MainHook 用
+    // ActivityThread 反射自行实现 currentApplication()，不再引用该类。
+    compileOnly("de.robv.android.xposed:api:82")
 }
