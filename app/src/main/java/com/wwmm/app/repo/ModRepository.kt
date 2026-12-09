@@ -306,9 +306,9 @@ class ModRepository(private val context: Context, private val store: ConfigStore
      */
     private fun extract7z(archive: File, dest: File) {
         val sz: SevenZFile = try {
-            SevenZFile.Builder().setArchive(archive).get()
+            SevenZFile(archive)
         } catch (e: PasswordRequiredException) {
-            SevenZFile.Builder().setArchive(archive).setPassword("").get()
+            SevenZFile(archive, "".toByteArray())
         }
         sz.use { file ->
             for (e in file.entries) {
