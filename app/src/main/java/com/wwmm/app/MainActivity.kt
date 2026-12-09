@@ -1,0 +1,63 @@
+package com.wwmm.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.wwmm.app.ui.list.ModListScreen
+import com.wwmm.app.ui.settings.SettingsScreen
+import com.wwmm.app.ui.setup.SetupScreen
+import com.wwmm.app.ui.theme.WWMMTheme
+
+object Routes {
+    const val SETUP = "setup"
+    const val LIST = "list"
+    const val SETTINGS = "settings"
+}
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val container = (application as WwmmApp).container
+        // 已配置过路径就直接进主页，否则走初始设置
+        val configured = container.configStore.config.sourceDir.isNotBlank() &&
+            container.configStore.config.targetDir.isNotBlank()
+        setContent {
+            WWMMTheme {
+                AppRoot(startOnSetup = !configured)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppRoot(startOnSetup: Boolean) {
+    val nav = rememberNavController()
+    NavHost(navController = nav, startDestination = if (startOnSetup) Routes.SETUP else Routes.LIST) {
+        composable(Routes.SETUP) {
+            SetupScreen(
+                onSetupDone = {
+                    nav.navigate(Routes.LIST) { popUpTo(Routes.SETUP) { inclusive = true } }
+                }
+            )
+        }
+        composable(Routes.LIST) {
+            ModListScreen(
+                onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                onNeedSetup = { nav.navigate(Routes.SETUP) { launchSingleTop = true } },
+            )
+        }
+        composable(Routes.SETTINGS) {
+            SettingsScreen(
+                onBack = { nav.popBackStack() },
+                onNeedSetup = { nav.navigate(Routes.SETUP) { launchSingleTop = true } },
+            )
+        }
+    }
+}

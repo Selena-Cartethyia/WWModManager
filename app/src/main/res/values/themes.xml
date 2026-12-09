@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose 全权绘制界面，这里只需要一个无 ActionBar 的基础主题；
+         深色配色由 Compose 侧的 WWMMTheme 处理 -->
+    <style name="Theme.WWMM" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
+</resources>

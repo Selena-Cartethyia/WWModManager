@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      所有文件操作都通过 root shell 执行，不需要存储权限。
+      READ_MEDIA_IMAGES 仅用于让 Coil 直接读取共享存储里的 preview.png 预览图；
+      若 MOD 目录位于 Android/data 等受限路径，预览会静默失败，不影响其他功能。
+      导入文件一律走 SAF（系统文件选择器按需调起，无需声明额外 intent-filter）。
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+
+    <application
+        android:name=".WwmmApp"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.WWMM">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

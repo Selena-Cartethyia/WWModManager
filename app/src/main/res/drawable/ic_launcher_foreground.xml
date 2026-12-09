@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 最简启动图标：深色底 + 白色 W 形矢量（adaptive icon foreground） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,40 L38,64 L44,52 L50,64 L58,40 L66,40 L54,72 L46,72 L44,66 L42,72 L34,72 L22,40 Z" />
+    <path
+        android:fillColor="#8AB4F8"
+        android:pathData="M62,58 L86,58 L86,64 L62,64 Z" />
+</vector>
